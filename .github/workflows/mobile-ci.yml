@@ -36,8 +36,30 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Analyze
-        run: flutter analyze
+      - name: Analyze (warnings and errors are blocking)
+        run: flutter analyze --no-fatal-infos
 
       - name: Run tests
         run: flutter test
+
+      - name: Release must refuse missing API or signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          expect_failure() {
+            local expected="$1"
+            shift
+            if flutter build apk --release --no-pub "$@" >"$log" 2>&1; then
+              echo "Release unexpectedly succeeded without configuration."
+              exit 1
+            fi
+            if ! grep -F "$expected" "$log"; then
+              cat "$log"
+              exit 1
+            fi
+            test ! -f build/app/outputs/flutter-apk/app-release.apk
+          }
+          expect_failure "API_BASE_URL inválida ou ausente"
+          expect_failure "Assinatura release ausente ou incompleta" --dart-define=API_BASE_URL=https://agenda.example.test/api

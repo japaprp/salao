@@ -1,0 +1,5 @@
+# Cópia local: android/key.properties. Nunca versione o arquivo preenchido.
+storeFile=/caminho/privado/para/chave-autorizada.jks
+storePassword=
+keyAlias=
+keyPassword=

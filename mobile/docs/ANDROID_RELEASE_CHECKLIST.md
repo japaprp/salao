@@ -32,7 +32,7 @@ Sem isso, nao faz sentido gerar pacote para Play Store.
 
 - Manter o identificador atual. Se já houver APK distribuído, conferir o certificado usado antes de gerar uma nova chave.
 - Copiar `android/key.properties.example` para `android/key.properties` e configurar a chave autorizada fora do repositório. Nunca enviar a chave ou senhas por chat.
-- Rodar `flutter pub get`, `flutter analyze` e `flutter test`. O modo debug local continua independente da chave.
+- Com Flutter `3.44.1` e JDK 17, rodar `flutter pub get`, `flutter analyze` e `flutter test`. O modo debug local continua independente da chave.
 - Gerar APK para distribuição direta somente com a API aprovada: `flutter build apk --release --dart-define=API_BASE_URL=https://agenda.example.test/api` (substituir a URL fictícia).
 - Para Google Play, usar `flutter build appbundle --release` com a mesma opção de API. AAB não é instalável diretamente.
 - Conferir o APK com `apksigner verify --verbose --print-certs build/app/outputs/flutter-apk/app-release.apk` e comparar o SHA-256 com o certificado autorizado, antes de testar a atualização em aparelho separado. Gerar o arquivo não publica o APK.

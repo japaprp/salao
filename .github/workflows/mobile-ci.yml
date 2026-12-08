@@ -31,6 +31,8 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Flutter 3.44.1 supports the repo's Gradle 8.14 and AGP 8.11.1.
+          flutter-version: '3.44.1'
           cache: true
 
       - name: Install dependencies

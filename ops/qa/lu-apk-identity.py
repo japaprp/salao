@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read and compare APK evidence offline. This tool never uses ADB."""
 import argparse
+import base64
 import hashlib
 import json
 import re
@@ -24,7 +25,7 @@ def signed_identity(apk, aapt, apksigner, apkanalyzer):
     if application is None:
         raise ValueError("Manifest has no application element.")
     namespace = "{http://schemas.android.com/apk/res/android}"
-    cert = output(apksigner, "verify", "--verbose", "--print-certs", str(apk))
+    cert = output(apksigner, "verify", "--verbose", "--print-certs-pem", str(apk))
     app_id = manifest.get("package", "")
     version_code = manifest.get(namespace + "versionCode", "")
     version_name = manifest.get(namespace + "versionName", "")
@@ -32,12 +33,12 @@ def signed_identity(apk, aapt, apksigner, apkanalyzer):
         raise ValueError("Android SDK XML did not report a package and numeric version code.")
     version_code_number = int(version_code, 16) if version_code.startswith("0x") else int(version_code)
     count = re.search(r"^\s*Number of signers:\s*([0-9]+)\s*$", cert, re.M)
+    certificates = re.findall(
+        r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", cert, re.S,
+    )
     signers = {
-        value.replace(":", "").lower()
-        for value in re.findall(
-            r"^\s*Signer (?:#[0-9]+|\(minSdkVersion=[^\n]+\)) certificate SHA-256 digest:[ \t]*([0-9a-fA-F:]+)[ \t]*$",
-            cert, re.M,
-        )
+        hashlib.sha256(base64.b64decode("".join(value.split()), validate=True)).hexdigest()
+        for value in certificates
     }
     if count is None or count.group(1) != "1" or len(signers) != 1 or not re.fullmatch(SHA256, next(iter(signers))):
         raise ValueError(f"Expected one verified signer; certificate entries normalized: {len(signers)}.")

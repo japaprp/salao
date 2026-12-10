@@ -1,0 +1,88 @@
+name: Salão da Lu TiDB compatibility probe
+
+on:
+  push:
+    branches: [qa/lu-tidb-compat-20261210]
+    paths:
+      - '.github/workflows/backend-tidb-compat-qa.yml'
+      - 'backend/**'
+      - 'ops/qa/**'
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      LU_QA_DISPOSABLE: 'true'
+      DATABASE_URL: mysql://lu_fixture:luqatest@127.0.0.1:3306/salao_mobile_qa
+      JWT_SECRET: tidb_qa_access_fixture_key_used_only_in_disposable_runner
+      REFRESH_TOKEN_SECRET: tidb_qa_refresh_fixture_key_used_only_in_disposable_runner
+      HOST: 127.0.0.1
+      PORT: '3100'
+      NODE_ENV: test
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Launch loopback-only local TiDB and authorize synthetic schema
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = qa/lu-tidb-compat-20261210
+          docker run --detach --name lu-tidb-qa --rm -p 127.0.0.1:3306:4000 \
+            pingcap/tidb:v8.5.4 --store=unistore --path=/tmp/lu-tidb \
+            --host=0.0.0.0
+          docker pull mysql:8.4
+          sql() {
+            docker run --rm -i --network host --entrypoint mysql mysql:8.4 \
+              --host=127.0.0.1 --port=3306 --user=root --protocol=TCP \
+              --ssl-mode=DISABLED --connect-timeout=2 --batch --skip-column-names "$@"
+          }
+          for attempt in $(seq 1 20); do
+            if version=$(sql -e 'SELECT VERSION()' 2>/dev/null) && [[ "$version" == *TiDB-v8.5.4* ]]; then
+              printf '%s\n' "$version"
+              sql <<'SQL'
+          CREATE DATABASE salao_mobile_qa;
+          CREATE USER 'lu_fixture'@'%' IDENTIFIED BY 'luqatest';
+          GRANT ALL ON salao_mobile_qa.* TO 'lu_fixture'@'%';
+          SQL
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs --tail 30 lu-tidb-qa
+          echo 'Refused: cannot prove this is the intended local TiDB version.' >&2
+          exit 2
+      - run: npm ci
+        working-directory: backend
+      - name: Apply existing Prisma migrations and start the real isolated API behind TLS
+        run: bash ops/qa/lu-mobile-fixture.sh
+      - name: Book over HTTPS in two companies and assert there is only one slot booking each
+        working-directory: backend
+        env:
+          SMOKE_API_URL: https://127.0.0.1:3443/api
+          SMOKE_TEST_CONCURRENT_BOOKING: 'true'
+          SMOKE_CLIENT_EMAIL: mobile-qa@example.invalid
+          SMOKE_CLIENT_PASSWORD: SalonMobileQa-Only-429!
+        run: |
+          set -euo pipefail
+          umask 077
+          cert="$RUNNER_TEMP/tidb-rehearsal-ca.pem"
+          printf '%s' "$LU_QA_CA_B64" | base64 -d > "$cert"
+          export NODE_EXTRA_CA_CERTS="$cert"
+          for company in qa-alfa qa-beta; do
+            SMOKE_TENANT_SUBDOMAIN="$company" npm run smoke:client-flow
+          done
+          npm run prisma:migrate:deploy
+          node scripts/assert-qa-tidb-booking.cjs
+      - name: Remove only the probe container
+        if: always()
+        run: docker rm -f lu-tidb-qa >/dev/null 2>&1 || true

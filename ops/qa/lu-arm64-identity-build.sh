@@ -38,7 +38,8 @@ unset LU_TEMP_KEY_PASS
 flutter build apk --release --no-pub --target-platform android-arm64 \
   --build-number=2 --dart-define=API_BASE_URL=https://lu-qa.invalid/api
 build_tools="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1 | xargs dirname)"
-test -x "$build_tools/apksigner" && test -x "$build_tools/aapt"
+apkanalyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+test -x "$build_tools/apksigner" && test -x "$build_tools/aapt" && test -x "$apkanalyzer"
 evidence="$RUNNER_TEMP/lu-arm64-evidence/apk-identity.json"
 baseline="$RUNNER_TEMP/lu-baseline/app-release.apk"
 baseline_args=()
@@ -48,7 +49,7 @@ if [[ -f "$baseline" ]]; then
   baseline_args=(--prior-ci-copy "$baseline")
 fi
 python3 ../ops/qa/lu-apk-identity.py --apk "$apk" \
-  --aapt "$build_tools/aapt" --apksigner "$build_tools/apksigner" \
+  --aapt "$build_tools/aapt" --apksigner "$build_tools/apksigner" --apkanalyzer "$apkanalyzer" \
   --expect-qa-cert "$expected_cert" "${baseline_args[@]}" > "$evidence"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d.update(git_commit=sys.argv[2], github_run=sys.argv[3]); print(json.dumps(d, indent=2, sort_keys=True))' \
   "$evidence" "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$temp/report"

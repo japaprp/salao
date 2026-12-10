@@ -6,19 +6,24 @@ import json
 import re
 import subprocess
 from pathlib import Path
-from zipfile import ZipFile
+from xml.etree import ElementTree
+from zipfile import BadZipFile, ZipFile
 
 PACKAGE = "com.salaodalu.salao_da_lu_mobile.qa"
 FIXTURE_URL = b"https://lu-qa.invalid/api"
 SHA256 = r"[0-9a-f]{64}"
 
 
-def signed_identity(apk, aapt, apksigner):
+def signed_identity(apk, aapt, apksigner, apkanalyzer):
     def output(*arguments):
         return subprocess.check_output(arguments, text=True, stderr=subprocess.PIPE)
 
     badging = output(aapt, "dump", "badging", str(apk))
-    manifest = output(aapt, "dump", "xmltree", str(apk), "AndroidManifest.xml")
+    manifest = ElementTree.fromstring(output(apkanalyzer, "manifest", "print", str(apk)))
+    application = manifest.find("application")
+    if application is None:
+        raise ValueError("Manifest has no application element.")
+    namespace = "{http://schemas.android.com/apk/res/android}"
     cert = output(apksigner, "verify", "--verbose", "--print-certs", str(apk))
     name = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']*)'", badging, re.M)
     signers = re.findall(r"^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})$", cert, re.M)
@@ -29,21 +34,18 @@ def signed_identity(apk, aapt, apksigner):
     with ZipFile(apk) as archive:
         libraries = archive.namelist()
         abis = sorted({lib.split("/")[1] for lib in libraries if re.match(r"^lib/[^/]+/[^/]+\.so$", lib)})
-        embedded_fixture = (
-            "lib/arm64-v8a/libapp.so" in libraries and
-            FIXTURE_URL in archive.read("lib/arm64-v8a/libapp.so")
-        )
-    flags = {
-        field: bool(re.search(r"android:" + field + r"\([^)]*\)=\(type 0x12\)0x0$", manifest, re.M))
-        for field in ("usesCleartextTraffic", "allowBackup")
-    }
+        lib = archive.read("lib/arm64-v8a/libapp.so") if "lib/arm64-v8a/libapp.so" in libraries else b""
+        embedded_fixture = FIXTURE_URL in lib or FIXTURE_URL.decode().encode("utf-16le") in lib
     return {
         "application_id": name[1], "version_code": int(name[2]), "version_name": name[3],
         "apk_sha256": checksum, "certificate_sha256": signers[0].lower(),
-        "abis": abis, "debuggable": "application-debuggable" in badging,
+        "abis": abis,
+        "debuggable": "application-debuggable" in badging or application.get(namespace + "debuggable") == "true",
+        "min_sdk": re.search(r"^sdkVersion:'([0-9]+)'", badging, re.M).group(1),
+        "target_sdk": re.search(r"^targetSdkVersion:'([0-9]+)'", badging, re.M).group(1),
         "internet_permission": "uses-permission: name='android.permission.INTERNET'" in badging,
-        "manifest_cleartext_disabled": flags["usesCleartextTraffic"],
-        "manifest_backup_disabled": flags["allowBackup"],
+        "manifest_cleartext_disabled": application.get(namespace + "usesCleartextTraffic") == "false",
+        "manifest_backup_disabled": application.get(namespace + "allowBackup") == "false",
         "contains_non_live_qa_endpoint": embedded_fixture,
     }
 
@@ -61,40 +63,44 @@ def match_upgrade(candidate, installed):
 
 
 def require_qa(packet, expected_cert):
-    if (
-        not re.fullmatch(SHA256, expected_cert) or
-        packet["application_id"] != PACKAGE or
-        packet["version_code"] != 2 or
-        packet["certificate_sha256"] != expected_cert or
-        packet["abis"] != ["arm64-v8a"] or packet["debuggable"] or
-        not packet["internet_permission"] or
-        not packet["manifest_cleartext_disabled"] or
-        not packet["manifest_backup_disabled"] or
-        not packet["contains_non_live_qa_endpoint"]
-    ):
-        raise ValueError("Candidate failed the ARM64 QA package, certificate, endpoint or manifest checks.")
+    checks = {
+        "expected_certificate_format": bool(re.fullmatch(SHA256, expected_cert)),
+        "application_id": packet["application_id"] == PACKAGE,
+        "version_code": packet["version_code"] == 2,
+        "certificate_sha256": packet["certificate_sha256"] == expected_cert,
+        "abis": packet["abis"] == ["arm64-v8a"],
+        "not_debuggable": not packet["debuggable"],
+        "internet_permission": packet["internet_permission"],
+        "cleartext_disabled": packet["manifest_cleartext_disabled"],
+        "backup_disabled": packet["manifest_backup_disabled"],
+        "qa_endpoint_embedded": packet["contains_non_live_qa_endpoint"],
+    }
+    failed = [key for key, value in checks.items() if not value]
+    if failed:
+        raise ValueError("Candidate did not pass checks: " + ", ".join(failed))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--aapt", required=True)
     parser.add_argument("--apksigner", required=True)
+    parser.add_argument("--apkanalyzer", required=True)
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--expect-qa-cert")
     parser.add_argument("--installed-copy", type=Path)
     parser.add_argument("--prior-ci-copy", type=Path)
     parts = parser.parse_args()
     try:
-        candidate = signed_identity(parts.apk, parts.aapt, parts.apksigner)
+        candidate = signed_identity(parts.apk, parts.aapt, parts.apksigner, parts.apkanalyzer)
         if parts.expect_qa_cert:
             require_qa(candidate, parts.expect_qa_cert)
         if parts.installed_copy:
-            installed = signed_identity(parts.installed_copy, parts.aapt, parts.apksigner)
+            installed = signed_identity(parts.installed_copy, parts.aapt, parts.apksigner, parts.apkanalyzer)
             candidate["update_gate"] = match_upgrade(candidate, installed)
         else:
             candidate["update_gate"] = "NOT RUN: no independently verified installed APK copy."
         if parts.prior_ci_copy:
-            prior = signed_identity(parts.prior_ci_copy, parts.aapt, parts.apksigner)
+            prior = signed_identity(parts.prior_ci_copy, parts.aapt, parts.apksigner, parts.apkanalyzer)
             candidate["previous_ci_artifact"] = {
                 "apk_sha256": prior["apk_sha256"],
                 "certificate_sha256": prior["certificate_sha256"],
@@ -104,8 +110,10 @@ def main():
             }
         print(json.dumps(candidate, indent=2, sort_keys=True))
         return 2 if candidate["update_gate"].startswith("REJECTED") else 0
-    except (OSError, ValueError, subprocess.CalledProcessError, KeyError):
-        parser.exit(2, "APK inspection failed; nothing was installed.\n")
+    except subprocess.CalledProcessError as error:
+        parser.exit(2, f"{Path(error.cmd[0]).name} returned {error.returncode}; nothing was installed.\n")
+    except (OSError, ValueError, KeyError, ElementTree.ParseError, AttributeError, BadZipFile) as error:
+        parser.exit(2, f"APK inspection failed ({type(error).__name__}): {error}; nothing was installed.\n")
 
 
 if __name__ == "__main__":

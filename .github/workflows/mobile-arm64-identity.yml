@@ -1,0 +1,57 @@
+name: Salão da Lu ARM64 QA package identity
+
+on:
+  push:
+    branches: [qa/lu-arm64-identity-20261210]
+    paths:
+      - '.github/workflows/mobile-arm64-identity.yml'
+      - 'ops/qa/lu-*'
+      - 'ops/qa/test-lu-*'
+      - 'mobile/**'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  qa-identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.44.1'
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test the offline compatibility guard without ADB
+        run: python3 ops/qa/test-lu-apk-identity.py
+      - name: Get exact previous CI sample for comparison, never as installed evidence
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: salao-lu-qa-arm64
+          repository: japaprp/salao
+          run-id: 48429418281
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/lu-baseline
+      - name: Compile, verify and remove the isolated APK
+        working-directory: mobile
+        run: |
+          flutter config --jdk-dir="$JAVA_HOME"
+          flutter pub get
+          bash ../ops/qa/lu-arm64-identity-build.sh
+          test ! -e android/key.properties
+          test ! -e build/app/outputs/flutter-apk/app-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lu-arm64-qa-identity-evidence-only
+          path: ${{ runner.temp }}/lu-arm64-evidence/apk-identity.json
+          if-no-files-found: error
+          retention-days: 3

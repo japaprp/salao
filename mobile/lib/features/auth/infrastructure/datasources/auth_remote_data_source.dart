@@ -35,17 +35,19 @@ class AuthRemoteDataSource {
       );
     }
 
-    final profileResponse = await _apiClient.get(
-      ApiEndpoints.authProfile,
-      accessToken: accessToken,
-    );
+    final profileResponse = await _apiClient.getProfileAfterLogin(accessToken);
+    final user = AuthUserModel.fromProfile(profileResponse);
+    if (user.id.isEmpty || user.email.isEmpty || user.role.isEmpty ||
+        user.tenantId.isEmpty) {
+      throw const AppException(message: 'Perfil de login invalido.');
+    }
 
     return AuthSessionModel(
       accessToken: accessToken,
       refreshToken: refreshToken,
       tokenType: tokenType,
       expiresIn: expiresIn,
-      user: AuthUserModel.fromProfile(profileResponse),
+      user: user,
     );
   }
 

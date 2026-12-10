@@ -1,0 +1,97 @@
+name: Mobile booking against isolated HTTPS API
+
+on:
+  push:
+    branches: [qa/lu-mobile-https-20261210]
+    paths:
+      - 'mobile/**'
+      - 'backend/**'
+      - 'ops/qa/**'
+      - '.github/workflows/mobile-live-qa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  booking:
+    name: Booking on ${{ matrix.client }}
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [Flutter VM, Android emulator]
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: luqaroot
+          MYSQL_DATABASE: salao_mobile_qa
+          MYSQL_USER: lu_fixture
+          MYSQL_PASSWORD: luqatest
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=5s --health-timeout=3s --health-retries=25
+    env:
+      LU_QA_DISPOSABLE: 'true'
+      DATABASE_URL: mysql://lu_fixture:luqatest@127.0.0.1:3306/salao_mobile_qa
+      JWT_SECRET: local_qa_access_token_secret_never_used_outside_runner
+      REFRESH_TOKEN_SECRET: local_qa_refresh_secret_never_used_outside_runner
+      HOST: 127.0.0.1
+      PORT: '3100'
+      NODE_ENV: test
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+        working-directory: backend
+      - name: Start real NestJS and MySQL behind a temporary TLS CA
+        run: bash ops/qa/lu-mobile-fixture.sh
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.44.1'
+          cache: true
+      - name: Analyze and test Flutter against the verified HTTPS API
+        if: matrix.client == 'Flutter VM'
+        working-directory: mobile
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test --dart-define=API_BASE_URL=https://127.0.0.1:3443/api \
+            --dart-define="LU_QA_CA=$LU_QA_CA_B64"
+      - uses: actions/setup-java@v4
+        if: matrix.client == 'Android emulator'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install and start the disposable Android emulator
+        if: matrix.client == 'Android emulator'
+        run: bash ops/qa/lu-android-emulator.sh
+      - name: Build and run an Android debug test package on emulator only
+        if: matrix.client == 'Android emulator'
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          test "$(adb devices | awk 'NR>1 && $2=="device" { print $1 }')" = emulator-5554
+          adb -s emulator-5554 reverse tcp:3443 tcp:3443
+          flutter config --jdk-dir="$JAVA_HOME"
+          flutter pub add --dev 'integration_test:{"sdk":"flutter"}'
+          mkdir -p integration_test
+          cp ../ops/qa/lu-android-driver.dart integration_test/qa_live_booking_test.dart
+          sed -i 's/applicationId = "com.salaodalu.salao_da_lu_mobile"/applicationId = "com.salaodalu.salao_da_lu_mobile.qa"/' android/app/build.gradle.kts
+          sed -i 's/android:label="salao_da_lu_mobile"/android:label="Salão da Lu QA"/' android/app/src/main/AndroidManifest.xml
+          test "$(grep -Fc 'applicationId = "com.salaodalu.salao_da_lu_mobile.qa"' android/app/build.gradle.kts)" = 1
+          flutter test integration_test/qa_live_booking_test.dart -d emulator-5554 \
+            --dart-define=API_BASE_URL=https://127.0.0.1:3443/api \
+            --dart-define="LU_QA_CA=$LU_QA_CA_B64"
+          adb -s emulator-5554 shell pm path com.salaodalu.salao_da_lu_mobile.qa

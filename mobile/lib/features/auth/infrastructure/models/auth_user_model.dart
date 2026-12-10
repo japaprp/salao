@@ -17,10 +17,11 @@ class AuthUserModel {
 
   factory AuthUserModel.fromProfile(Map<String, dynamic> json) {
     return AuthUserModel(
-      id: json['userId'] as String? ?? '',
+      id: (json['id'] ?? json['userId']) as String? ?? '',
       email: json['email'] as String? ?? '',
       role: json['role'] as String? ?? '',
       tenantId: json['tenantId'] as String? ?? '',
+      name: json['name'] as String?,
     );
   }
 

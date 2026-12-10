@@ -49,6 +49,15 @@ class ApiClient {
     return response.data ?? <String, dynamic>{};
   }
 
+  /// A newly issued token must not be replaced by a previous local session.
+  Future<Map<String, dynamic>> getProfileAfterLogin(String issuedToken) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      ApiEndpoints.authProfile,
+      options: Options(headers: {'Authorization': 'Bearer $issuedToken'}),
+    );
+    return response.data ?? <String, dynamic>{};
+  }
+
   Future<List<Map<String, dynamic>>> getList(
     String path, {
     String? accessToken,
@@ -146,7 +155,7 @@ class ApiClient {
   }
 
   bool _shouldRefresh(String path, DioException error) {
-    return path != ApiEndpoints.authRefresh &&
+    return !_isAnonymousPath(path) &&
         error.response?.statusCode == 401 &&
         (_sharedPreferences.getString(AppStorageKeys.refreshToken)?.isNotEmpty ??
             false);

@@ -17,9 +17,10 @@ cp "$manifest" "$temp/AndroidManifest.xml"
 cp "$gradle" "$temp/build.gradle.kts"
 trap 'cp "$temp/AndroidManifest.xml" "$manifest"; cp "$temp/build.gradle.kts" "$gradle"; rm -f android/key.properties "$apk"; rm -rf -- "$temp"' EXIT
 
-sed -i 's/applicationId = "com.salaodalu.salao_da_lu_mobile"/applicationId = "com.salaodalu.salao_da_lu_mobile.qa"/' "$gradle"
+sed -i 's/applicationId = "com.salaodalu.salao_da_lu_mobile"/applicationId = "com.salaodalu.salao_da_lu_mobile.qa"/; /defaultConfig {$/a\        ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }' "$gradle"
 sed -i 's/android:label="salao_da_lu_mobile"/android:label="Salão da Lu QA"/; /<application$/a\        android:allowBackup="false"\n        android:usesCleartextTraffic="false"' "$manifest"
 test "$(grep -Fc 'applicationId = "com.salaodalu.salao_da_lu_mobile.qa"' "$gradle")" = 1
+test "$(grep -Fc 'ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }' "$gradle")" = 1
 test "$(grep -Fc 'android:usesCleartextTraffic="false"' "$manifest")" = 1
 test "$(grep -Fc 'android:allowBackup="false"' "$manifest")" = 1
 export LU_TEMP_KEY_PASS

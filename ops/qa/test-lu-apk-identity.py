@@ -13,6 +13,11 @@ class UpgradeGuard(unittest.TestCase):
     old = dict(application_id=qa.PACKAGE, debuggable=False, certificate_sha256="a" * 64, version_code=1)
     new = dict(old, version_code=2)
 
+    def test_elf_architecture_is_not_just_the_archive_path(self):
+        header = bytes.fromhex("7f454c460201") + bytes(12)
+        self.assertTrue(qa.is_arm64_elf(header + (183).to_bytes(2, "little")))
+        self.assertFalse(qa.is_arm64_elf(header + (62).to_bytes(2, "little")))
+
     def test_refuses_different_certificate(self):
         self.assertIn("different signing", qa.match_upgrade(dict(self.new, certificate_sha256="b" * 64), self.old))
 

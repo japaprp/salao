@@ -15,6 +15,10 @@ FIXTURE_URL = b"https://lu-qa.invalid/api"
 SHA256 = r"[0-9a-f]{64}"
 
 
+def is_arm64_elf(data):
+    return data[:6] == bytes.fromhex("7f454c460201") and int.from_bytes(data[18:20], "little") == 183
+
+
 def signed_identity(apk, aapt, apksigner, apkanalyzer):
     def output(*arguments):
         return subprocess.check_output(arguments, text=True, stderr=subprocess.PIPE)
@@ -51,11 +55,16 @@ def signed_identity(apk, aapt, apksigner, apkanalyzer):
         libraries = archive.namelist()
         abis = sorted({lib.split("/")[1] for lib in libraries if re.match(r"^lib/[^/]+/[^/]+\.so$", lib)})
         lib = archive.read("lib/arm64-v8a/libapp.so") if "lib/arm64-v8a/libapp.so" in libraries else b""
+        core_lib = "lib/arm64-v8a/libflutter.so"
+        with archive.open(core_lib) as engine:
+            engine_header = engine.read(20)
+        flutter_arm64 = is_arm64_elf(lib) and is_arm64_elf(engine_header)
         embedded_fixture = FIXTURE_URL in lib or FIXTURE_URL.decode().encode("utf-16le") in lib
     return {
         "application_id": app_id, "version_code": version_code_number, "version_name": version_name,
         "apk_sha256": checksum, "certificate_sha256": next(iter(signers)),
         "abis": abis,
+        "flutter_engine_and_app_are_arm64_elf": flutter_arm64,
         "debuggable": "application-debuggable" in badging or application.get(namespace + "debuggable") == "true",
         "min_sdk": sdk.get(namespace + "minSdkVersion"),
         "target_sdk": sdk.get(namespace + "targetSdkVersion"),
@@ -85,6 +94,7 @@ def require_qa(packet, expected_cert):
         "version_code": packet["version_code"] == 2,
         "certificate_sha256": packet["certificate_sha256"] == expected_cert,
         "abis": packet["abis"] == ["arm64-v8a"],
+        "arm64_elf": packet["flutter_engine_and_app_are_arm64_elf"],
         "not_debuggable": not packet["debuggable"],
         "internet_permission": packet["internet_permission"],
         "cleartext_disabled": packet["manifest_cleartext_disabled"],

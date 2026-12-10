@@ -25,10 +25,25 @@ def signed_identity(apk, aapt, apksigner, apkanalyzer):
         raise ValueError("Manifest has no application element.")
     namespace = "{http://schemas.android.com/apk/res/android}"
     cert = output(apksigner, "verify", "--verbose", "--print-certs", str(apk))
-    name = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']*)'", badging, re.M)
-    signers = re.findall(r"^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})$", cert, re.M)
-    if name is None or len(signers) != 1:
-        raise ValueError("Expected a parseable package and one verified signer.")
+    app_id = manifest.get("package", "")
+    version_code = manifest.get(namespace + "versionCode", "")
+    version_name = manifest.get(namespace + "versionName", "")
+    if not re.fullmatch(r"[A-Za-z0-9_.]+", app_id) or not re.fullmatch(r"(?:[0-9]+|0x[0-9a-fA-F]+)", version_code):
+        raise ValueError("Android SDK XML did not report a package and numeric version code.")
+    version_code_number = int(version_code, 16) if version_code.startswith("0x") else int(version_code)
+    count = re.search(r"^\s*Number of signers:\s*([0-9]+)\s*$", cert, re.M)
+    signers = {
+        value.replace(":", "").lower()
+        for value in re.findall(
+            r"^\s*Signer (?:#[0-9]+|\(minSdkVersion=[^\n]+\)) certificate SHA-256 digest:[ \t]*([0-9a-fA-F:]+)[ \t]*$",
+            cert, re.M,
+        )
+    }
+    if count is None or count.group(1) != "1" or len(signers) != 1 or not re.fullmatch(SHA256, next(iter(signers))):
+        raise ValueError(f"Expected one verified signer; certificate entries normalized: {len(signers)}.")
+    sdk = manifest.find("uses-sdk")
+    if sdk is None:
+        raise ValueError("Android SDK XML does not identify the minimum/target SDK.")
     with apk.open("rb") as handle:
         checksum = hashlib.file_digest(handle, "sha256").hexdigest()
     with ZipFile(apk) as archive:
@@ -37,12 +52,12 @@ def signed_identity(apk, aapt, apksigner, apkanalyzer):
         lib = archive.read("lib/arm64-v8a/libapp.so") if "lib/arm64-v8a/libapp.so" in libraries else b""
         embedded_fixture = FIXTURE_URL in lib or FIXTURE_URL.decode().encode("utf-16le") in lib
     return {
-        "application_id": name[1], "version_code": int(name[2]), "version_name": name[3],
-        "apk_sha256": checksum, "certificate_sha256": signers[0].lower(),
+        "application_id": app_id, "version_code": version_code_number, "version_name": version_name,
+        "apk_sha256": checksum, "certificate_sha256": next(iter(signers)),
         "abis": abis,
         "debuggable": "application-debuggable" in badging or application.get(namespace + "debuggable") == "true",
-        "min_sdk": re.search(r"^sdkVersion:'([0-9]+)'", badging, re.M).group(1),
-        "target_sdk": re.search(r"^targetSdkVersion:'([0-9]+)'", badging, re.M).group(1),
+        "min_sdk": sdk.get(namespace + "minSdkVersion"),
+        "target_sdk": sdk.get(namespace + "targetSdkVersion"),
         "internet_permission": "uses-permission: name='android.permission.INTERNET'" in badging,
         "manifest_cleartext_disabled": application.get(namespace + "usesCleartextTraffic") == "false",
         "manifest_backup_disabled": application.get(namespace + "allowBackup") == "false",

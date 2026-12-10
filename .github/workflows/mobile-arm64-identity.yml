@@ -35,12 +35,23 @@ jobs:
       - name: Get exact previous CI sample for comparison, never as installed evidence
         uses: actions/download-artifact@v4
         continue-on-error: true
+        id: legacy_apk
         with:
           name: salao-lu-qa-arm64
           repository: japaprp/salao
           run-id: 48429418281
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/lu-baseline
+      - name: Verify old CI sample identity with SDK tools before the new build
+        if: steps.legacy_apk.outcome == 'success'
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/lu-baseline/app-release.apk"
+          printf '%s  %s\n' 45d7015189d6e401847f2940dc7d3214e262a65d823bb75c2ae21de13022dc49 "$old" | sha256sum --check
+          build_tools="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1 | xargs dirname)"
+          python3 ops/qa/lu-apk-identity.py --apk "$old" \
+            --aapt "$build_tools/aapt" --apksigner "$build_tools/apksigner" \
+            --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
       - name: Compile, verify and remove the isolated APK
         working-directory: mobile
         run: |

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:salao_da_lu_mobile/core/config/app_environment.dart';
 import 'package:salao_da_lu_mobile/core/network/api_client.dart';
@@ -52,7 +53,7 @@ Future<void> runLiveBookingSuite({required bool useDevicePreferences}) async {
   } finally {
     rejectUnknown.close(force: true);
   }
-  print('PASS TLS rejects the fixture without its CA');
+  debugPrint('PASS TLS rejects the fixture without its CA');
 
   final trust = SecurityContext(withTrustedRoots: false)
     ..setTrustedCertificatesBytes(base64Decode(qaCa));
@@ -155,5 +156,5 @@ Future<void> runLiveBookingSuite({required bool useDevicePreferences}) async {
   await auth.signOut();
   expect(preferences.getString(AppStorageKeys.accessToken), isNull);
   expect(preferences.getString(AppStorageKeys.userId), isNull);
-  print('PASS 2 separate logins, 2 persisted bookings, account switch and logout');
+  debugPrint('PASS 2 separate logins, 2 persisted bookings, account switch and logout');
 }

@@ -85,7 +85,9 @@ jobs:
           test "$(adb devices | awk 'NR>1 && $2=="device" { print $1 }')" = emulator-5554
           adb -s emulator-5554 reverse tcp:3443 tcp:3443
           flutter config --jdk-dir="$JAVA_HOME"
-          flutter pub add --dev 'integration_test:{"sdk":"flutter"}'
+          # Add the SDK-only test dependency to this disposable checkout.
+          sed -i '/^dev_dependencies:$/a\  integration_test:\n    sdk: flutter' pubspec.yaml
+          flutter pub get
           mkdir -p integration_test
           cp ../ops/qa/lu-android-driver.dart integration_test/qa_live_booking_test.dart
           sed -i 's/applicationId = "com.salaodalu.salao_da_lu_mobile"/applicationId = "com.salaodalu.salao_da_lu_mobile.qa"/' android/app/build.gradle.kts
